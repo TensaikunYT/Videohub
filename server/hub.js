@@ -18,6 +18,7 @@ import * as example from './example.js';
 import * as notesApi from './notes.js';
 import * as channel from './channel.js';
 import * as jobs from './jobs.js';
+import { renderEvents } from './render-events.js';
 import * as media from './media.js';
 import * as live from './live.js';
 import { refreshSources } from './source-revision.js';
@@ -64,7 +65,8 @@ jobs.onJob(ev => { if (ev.type === 'done') outputsApi.notifyWindows(`Render fini
 // a custom command waits for a yes: a Windows notification, and an open VideoHub window jumps to the Renders page
 jobs.onJob(ev => { if (ev.type === 'approval') { outputsApi.notifyWindows('A render command needs your approval', `${ev.job.projectName}: ${ev.job.cmd || ''}`); broadcast('navigate', { hash: '#/renders' }); } });
 jobs.onJob(ev => { broadcast('job', ev); if (ev.type === 'running' && !GUARD_OFF) ensureGuard().catch(() => { }); });   // a render always runs protected
-setInterval(() => { if (clients.size) broadcast('renders', rendersPayload(false)); }, 2000);
+const renderFeed = renderEvents();
+setInterval(() => { if (clients.size) renderFeed.send(clients, rendersPayload(false)); }, 2000);
 
 // ---------- Now: agent sessions read from their own files (server/activity.js) + the render queue.
 // Polled every 3 s only while a VideoHub window listens; never while "Show agent activity" is off.
@@ -530,6 +532,7 @@ route('GET', '/api/project/:id/live', async (req, url, { id }) => {
 });
 
 route('GET', '/api/events', (req, url, _, res) => {
+  if (url.searchParams.get('jobs') === 'changes') renderFeed.compact(res);
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
   res.write(`event: hello\ndata: ${JSON.stringify({ v: uiVersion })}\n\n`); clients.add(res);
   req.on('close', () => { clients.delete(res); lastUse = Date.now(); });   // the 2 min count from the window closing
