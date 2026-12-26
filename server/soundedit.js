@@ -1,4 +1,4 @@
-import { norm } from './util.js';
+import { norm, pipeFile } from './util.js';
 // Sound editing from the review timeline (ui/review/soundedit.js): clips the user adds to a film (sound effects,
 // another music bed), kept in tweaks.json "audio" { clips: [...] } and mixed by server/sound.js (VideoHub-built
 // mixes) or by the 3D studio's make.mjs (its own mixdown). Every clip's file is copied into the film's vhaudio/
@@ -150,6 +150,6 @@ export function routes(route, readBody) {
     if (!AUDIO_RE.test(f) || !(isInside(f, SFX_DIR) || isInside(f, libDir())) || !fs.existsSync(f)) { res.writeHead(403); return res.end(); }
     const type = { '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.aac': 'audio/aac' }[path.extname(f).toLowerCase()] || 'application/octet-stream';
     res.writeHead(200, { 'Content-Type': type, 'Content-Length': fs.statSync(f).size, 'Cache-Control': 'no-store' });
-    fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);
+    pipeFile(res, f);
   });
 }

@@ -14,6 +14,15 @@ export const DATA_DIR = process.env.VIDEOHUB_DATA_DIR ? path.resolve(process.env
 export const HOME = dirs.home, DESKTOP = dirs.desktop, DOCUMENTS = dirs.documents, APPDATA = dirs.config, TEMP = dirs.temp;
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
+// A seek can close the HTTP response mid-read. pipe() unpipes the paused source
+// in that case, but leaves its descriptor open until the source is destroyed.
+export function pipeFile(res, file, options) {
+  if (res.destroyed) return;
+  const source = fs.createReadStream(file, options);
+  res.once('close', () => source.destroy());
+  source.on('error', () => res.destroy()).pipe(res);
+}
+
 // Long synchronous walks (readdirSync / statSync per file) give the event loop back when their current stretch has run
 // for `ms`: counting entries alone let 300 stats (1–3 ms each on Windows with antivirus) hold every request for up to a
 // second while the startup scan ran, and the UI's modules came in one by one behind it.
