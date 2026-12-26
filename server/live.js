@@ -1,4 +1,4 @@
-import { norm } from './util.js';
+import { norm, pipeFile } from './util.js';
 // Live preview: play a film straight from its code, no render. Our films draw any moment with
 // window.renderOut(t) on fixed-size canvases and set window.READY; render.js only screenshots that.
 // Here the hub serves the project's page at /live/<id>/..., says where its audio is, and tells open
@@ -147,7 +147,7 @@ export function serve(req, res, p, rel) {
     res.writeHead(200, head); return res.end(html);
   }
   res.writeHead(200, head);
-  fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+  pipeFile(res, file);
 }
 
 // code changes → open live players reload. One watcher per project, started when a player asks for the info.

@@ -1,4 +1,4 @@
-import { norm } from './util.js';
+import { norm, pipeFile } from './util.js';
 // VideoHub server: http://127.0.0.1:7788  (UI + JSON API + server-sent events). Local only.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -120,10 +120,10 @@ function serveFile(req, res, file) {
     const a = m[1] ? +m[1] : Math.max(0, st.size - +m[2]), b = m[1] && m[2] ? Math.min(+m[2], st.size - 1) : st.size - 1;
     if (a >= st.size || b < a) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}`, 'Accept-Ranges': 'bytes' }); return res.end(); }
     res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${a}-${b}/${st.size}`, 'Accept-Ranges': 'bytes', 'Content-Length': b - a + 1 });
-    fs.createReadStream(file, { start: a, end: b }).on('error', () => res.destroy()).pipe(res);
+    pipeFile(res, file, { start: a, end: b });
   } else {
     res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Accept-Ranges': 'bytes' });
-    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    pipeFile(res, file);
   }
 }
 function lite(p) {
