@@ -14,6 +14,7 @@ import { openFinishDialog, openFinishAll } from './finish.js';
 import { skillsPage } from './skills.js';
 import { initLeftovers, headline, ruleLine } from './leftovers.js';
 import { workingFilms } from './activity-view.js';
+import { filmSearch } from './film-search.js';
 initShell();   // the rail and top bar exist before anything below writes into them
 
 // ---------- tiny helpers
@@ -42,10 +43,11 @@ export const FREED = c => c.freed ?? c.size ?? 0;
 export const GB = b => !b ? '0' : b >= 1073741824 ? (b / 1073741824).toFixed(b >= 10737418240 ? 0 : 1) + ' GB' : b >= 1048576 ? Math.round(b / 1048576) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
 export const DUR = s => { if (!s && s !== 0) return '—'; s = Math.round(s); const m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
 export const TC = s => { const m = Math.floor(s / 60), r = s - m * 60; return `${m}:${r.toFixed(2).padStart(5, '0')}`; };
+const AGE_DATE_AFTER = 30 * 86400;
 export function AGO(ms) {
   if (!ms) return '—'; const d = (Date.now() - (typeof ms === 'number' ? ms : Date.parse(ms))) / 1000;
   if (d < 60) return 'just now'; if (d < 3600) return Math.floor(d / 60) + ' min ago'; if (d < 86400) return Math.floor(d / 3600) + ' h ago';
-  if (d < 86400 * 30) return Math.floor(d / 86400) + ' days ago';
+  if (d < AGE_DATE_AFTER) return Math.floor(d / 86400) + ' days ago';
   return new Date(typeof ms === 'number' ? ms : Date.parse(ms)).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 export function toast(msg, err) { const el = h('div', { class: err ? 'err' : '' }, msg); $('#toast').append(el); setTimeout(() => el.remove(), err ? 7000 : 4000); }
@@ -240,6 +242,7 @@ function renderSpeedControl(c) {
 const state ={ q: '', status: '', family: '', root: '', sort: 'updated' };
 async function projectsPage(page) {
   const recent = outputsPanel({ compact: true });
+  let grid;  // the user can already type while /api/projects is in flight
   const sub = h('p', { class: 'sub' }, 'Scanning…');
   const search = h('label', { class: 'search', title: 'Search by name or folder' }, icon('search'),
     h('input', { type: 'search', placeholder: 'Search films', value: state.q, oninput: e => { state.q = e.target.value; draw(); } }));
@@ -270,16 +273,39 @@ async function projectsPage(page) {
     h('span', { class: 'spacer' }),
     sel('sort', [['updated', 'Recently updated'], ['size', 'Largest'], ['bloat', 'Most bloated'], ['notes', 'With open notes'], ['name', 'By name']], 'Sort'),
   ));
-  const grid = h('div', { class: 'grid' }); page.append(grid);
+  const matches = filmSearch(ps), cards = new Map();
+  let lastDraw = 0;
+  grid = h('div', { class: 'grid' }); page.append(grid);
   function draw() {
-    thumbObserver.disconnect();
-    const q = state.q.toLocaleLowerCase('en-US');
-    let list = ps.filter(p => (!q || (p.title + ' ' + p.label).toLocaleLowerCase('en-US').includes(q)) && (!state.status || p.status === state.status) && (!state.family || p.family === state.family) && (!state.root || p.root === state.root));
-    const bloat = p => p.finalSize ? p.sizes.total / p.finalSize : 0;
-    list.sort({ updated: (a, b) => b.updated - a.updated, size: (a, b) => b.sizes.total - a.sizes.total, bloat: (a, b) => bloat(b) - bloat(a), notes: (a, b) => b.notesOpen - a.notesOpen, name: (a, b) => a.title.localeCompare(b.title, 'en-US') }[state.sort]);
-    grid.innerHTML = '';
+    if (!grid) return;
+    const now = Date.now(), list = matches(state), keep = new Set(list);
+    // Keep the cards (and in-flight cover requests) still shown. Never retain filtered-out nodes.
+    for (const [p, card] of cards) if (!keep.has(p)) {
+      thumbObserver.unobserve(card.querySelector('.thumb'));
+      card.remove(); cards.delete(p);
+    }
+    grid.querySelector('.empty')?.remove();
     if (!list.length && ps.length) grid.append(h('div', { class: 'empty' }, 'No matching films.'));
-    for (const p of list.slice(0, 300)) grid.append(projectCard(p));
+    let cur = null; try { cur = JSON.parse(localStorage.getItem('vh-film') || 'null')?.id; } catch { }
+    let next = grid.firstChild;
+    for (const p of list) {
+      let card = cards.get(p);
+      if (!card) { card = projectCard(p, cur); cards.set(p, card); }
+      else {
+        card.classList.toggle('current', cur === p.id);
+        // A failed cover can retry on the next filter change, never in a background loop.
+        const retry = card.querySelector('.thumb[data-cover-failed]');
+        if (retry) { delete retry.dataset.coverFailed; thumbObserver.observe(retry); }
+        // AGO switches to a fixed calendar date after 30 days.
+        if (typeof p.updated !== 'number' || lastDraw - p.updated < AGE_DATE_AFTER * 1000) {
+          const age = card.querySelector('.film-age'), label = AGO(p.updated);
+          if (age.textContent !== label) age.textContent = label;
+        }
+      }
+      if (card !== next) grid.insertBefore(card, next);
+      next = card.nextSibling;
+    }
+    lastDraw = now;
   }
   draw();
   return () => { thumbObserver.disconnect(); recent.dispose(); };
@@ -292,16 +318,19 @@ const thumbObserver = new IntersectionObserver(entries => {
     if (!el.isConnected) continue;
     const img = new Image();
     img.onload = () => { if (el.isConnected) { el.style.backgroundImage = `url(${img.src})`; el.querySelector('.noimg')?.remove(); } };
-    img.onerror = () => { if (el.isConnected && !el.querySelector('.noimg')) el.append(h('div', { class: 'noimg' }, el.dataset.live ? 'Open live preview' : 'Cover is not ready yet')); };
+    img.onerror = () => {
+      if (!el.isConnected) return;
+      el.dataset.coverFailed = '1';
+      if (!el.querySelector('.noimg')) el.append(h('div', { class: 'noimg' }, el.dataset.live ? 'Open live preview' : 'Cover is not ready yet'));
+    };
     // Cached live cover, or a frame from the last video. Loading a card never starts the film engine.
     img.src = `/api/thumb/${el.dataset.thumb}?${el.dataset.live ? 'source=live&' : ''}v=${encodeURIComponent(el.dataset.version || '')}`;
   }
 }, { rootMargin: '200px' });
 function tile(k, v, onclick) { return h('div', { class: 'tile' + (onclick ? ' click' : ''), onclick }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v)); }
-function projectCard(p) {
+function projectCard(p, cur) {
   const out = p.sizes?.output || 0, junk = (p.sizes?.total || 0) - out;
   const ratio = p.finalSize ? p.sizes.total / p.finalSize : 0;
-  let cur = null; try { cur = JSON.parse(localStorage.getItem('vh-film') || 'null')?.id; } catch { }
   // the picture plays the film; the rest of the card opens it too (live preview, else the newest video, else its details)
   const thumb = h('div', { class: 'thumb' + (p.outputsCount ? ' playable' : ''), title: p.live ? 'Live preview from the latest code' : p.outputsCount ? 'Play the latest render' : null,
     onclick: e => { e.stopPropagation(); openProject(p); } },
@@ -316,7 +345,7 @@ function projectCard(p) {
     h('div', { class: 'body' },
       h('div', { class: 't', title: p.label }, p.title),
       h('div', { class: 'meta' }, agentMark, pill('fam', FAMILY[p.family] || p.family), h('span', {}, GB(p.sizes?.total)), p.finalSize ? h('span', { class: ratio > 3 ? 'red' : '' }, `final ${GB(p.finalSize)}${ratio > 1.5 ? ` · ${ratio.toFixed(1)}×` : ''}`) : null,
-        h('span', { class: 'spacer' }), h('span', { title: new Date(p.updated).toLocaleString('en-US') }, AGO(p.updated))),
+        h('span', { class: 'spacer' }), h('span', { class: 'film-age', title: new Date(p.updated).toLocaleString('en-US') }, AGO(p.updated))),
       h('div', { class: 'cardfoot' },
         p.live ? h('button', { class: 'ghost cardlink', title: 'Open the live preview (from code, no render)', onclick: e => { e.stopPropagation(); openProject(p); } }, ic('code', 'Live code')) : null,
         p.latest ? h('button', { class: 'ghost cardlink', title: 'Latest saved MP4; may differ from the live code', onclick: e => { e.stopPropagation(); location.hash = `#/review/${p.id}/${encodeURIComponent(p.latest)}`; } }, ic('video', 'Latest MP4')) : null,
