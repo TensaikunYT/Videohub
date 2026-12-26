@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as notesApi from './notes.js';
 import { readJson, writeJson, now, isInside } from './util.js';
-import { isOpenNote, normalizeNote } from './legacy.js';
+import { isOpenNote } from './legacy.js';
 
 const { vhDir } = notesApi;
 const fail = (code, msg) => Object.assign(new Error(msg), { code });
@@ -48,21 +48,21 @@ export function deliver(p, by = 'claude') {
   const b = readInbox(p), items = b.items.filter(i => i.id > b.delivered);
   if (!items.length) return [];
   b.delivered = b.seq;
-  const out = [];
-  let all = null;
+  // The first outstanding send for an id owns it. Group all claims in one save,
+  // preserving inbox order and the original note order within each item.
+  const owner = new Map(), out = [];
   for (const it of items) {
     if (it.type === 'notes' || it.type === 'scene-note') {
-      all = all || notesApi.list(p);
+      const packet = { ...it, notes: [] };
       const ids = it.type === 'notes' ? it.ids || [] : [it.note];
-      const notes = all.filter(n => ids.includes(n.id) && isOpenNote(n));
-      if (!notes.length) continue;   // taken with hub_notes meanwhile (or deleted)
-      for (const n of notes) { const u = notesApi.update(p, n.id, { status: 'claude' }, by); n.status = 'claude'; notesApi.noteChanged(p, u, { by: 'claude' }); }
-      out.push({ ...it, notes: notes.map(n => normalizeNote({ ...n })) });
+      for (const id of ids) if (!owner.has(id)) owner.set(id, packet);
+      out.push(packet);
     } else out.push(it);
   }
+  if (owner.size) for (const n of notesApi.take(p, owner.keys(), by)) owner.get(n.id).notes.push(n);
   saveInbox(p, b);
   emit({ project: p.id, what: 'inbox', delivered: true });
-  return out;
+  return out.filter(it => (it.type !== 'notes' && it.type !== 'scene-note') || it.notes.length);
 }
 
 // ---------- waiting agents (hub_wait's open requests)

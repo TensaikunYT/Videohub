@@ -181,9 +181,20 @@ export const TOOLS = {
     run: async a => {
       const p = await resolve(a.project);
       const st = a.status ? (a.status === 'all' ? 'all' : noteStatus(a.status)) : 'open';
-      const notes = (p.notes || []).filter(n => st === 'all' || (st === 'open' ? isOpen(n) : n.status === st)).sort((x, y) => x.t - y.t);
+      let notes = (p.notes || []).filter(n => st === 'all' || (st === 'open' ? isOpen(n) : n.status === st)).sort((x, y) => x.t - y.t);
+      if (a.take !== false) {
+        const ids = notes.filter(isOpen).map(n => n.id);
+        if (p.canTakeNotes && ids.length) {
+          const taken = await call('POST', `/api/project/${p.id}/notes/take`, { ids });
+          if (!Array.isArray(taken?.ids)) throw new Error('Missing confirmation from VideoHub. Check the note statuses before retrying.');
+          const claimed = new Set(taken.ids);
+          notes = notes.filter(n => !isOpen(n) || claimed.has(n.id));
+        } else {
+          // Older running hubs only accept one note at a time.
+          for (const id of ids) await call('POST', `/api/project/${p.id}/note/${id}`, { status: 'claude', by: 'claude' });
+        }
+      }
       if (!notes.length) return `No ${st === 'open' ? 'open ' : ''}notes on "${p.title}".`;
-      if (a.take !== false) for (const n of notes) if (isOpen(n)) await call('POST', `/api/project/${p.id}/note/${n.id}`, { status: 'claude', by: 'claude' });
       const sent = notes.filter(n => n.sentAt && isOpen(n)).length;
       const lines = [`"${p.title}" (${p.path}) — ${notes.length} note${notes.length === 1 ? '' : 's'}${sent ? ` (${sent} sent to you with VideoHub's "Send to agent" button)` : ''}:`];
       lines.push(...noteLines(notes), ...noteAdvice(notes));
