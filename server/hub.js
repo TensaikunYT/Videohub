@@ -166,7 +166,7 @@ route('GET', '/api/find', async (req, url) => {
   let p = pick();
   if (!p && q && fs.existsSync(q)) { await scan({ soft: true }); p = pick(); }   // new folders are found by soft scans too
   if (!p) throw Object.assign(new Error('This folder is not a project VideoHub knows: ' + q + '. Put it inside one of VideoHub\'s folders, or add its parent folder in Settings → Folders.'), { code: 404 });
-  return { ...lite(p), outputs: p.outputs, notes: notesApi.list(p), versionsLog: notesApi.versions(p) };
+  return { ...lite(p), outputs: p.outputs, notes: notesApi.list(p), versionsLog: notesApi.versions(p), canTakeNotes: true };
 });
 route('GET', '/api/project/:id', async (req, url, { id }) => {
   const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });

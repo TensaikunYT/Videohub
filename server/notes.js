@@ -189,17 +189,32 @@ export function resumePending(projects) {
   }
 }
 
+function changeStatus(n, status, by, note) {
+  n.status = status; n.history.push({ at: now(), status, by: byWho(by), note });
+  if (status === 'open' || status === 'reopened') delete n.sentAt;   // back with the user: "Send to agent" counts it again
+}
+
 export function update(p, id, patch, by = 'user') {
   const notes = list(p), n = notes.find(x => x.id === +id);
   if (!n) throw Object.assign(new Error('Note not found'), { code: 404 });
   if (patch.kind !== undefined) patch = { ...patch, kind: noteKind(patch.kind) };
   for (const k of ['text', 'kind', 'layer', 'reply', 'fixedIn', 't', 't2', 'at']) if (patch[k] !== undefined) n[k] = patch[k];
   const st = patch.status ? noteStatus(patch.status) : null;   // legacy (Turkish) words are accepted too
-  if (st && STATUSES.includes(st) && st !== n.status) {
-    n.status = st; n.history.push({ at: now(), status: n.status, by: byWho(by), note: patch.reply || patch.comment || undefined });
-    if (st === 'open' || st === 'reopened') delete n.sentAt;   // back with the user: "Send to agent" counts it again
-  }
+  if (st && STATUSES.includes(st) && st !== n.status) changeStatus(n, st, by, patch.reply || patch.comment || undefined);
   save(p, notes); return n;
+}
+
+// One synchronous read/modify/write for the whole handoff. The user or another agent
+// may have closed a note since /api/find or "Send to agent", so check it again here.
+export function take(p, ids, by = 'claude') {
+  const pick = new Set(ids), notes = list(p);
+  const taken = notes.filter(n => isOpenNote(n) && pick.delete(n.id));
+  if (!taken.length) return [];
+  for (const n of taken) changeStatus(n, 'claude', by);
+  save(p, notes);
+  setNoteCounts(p.id, notes);
+  for (const n of taken) emit(p, n, { by: 'claude' });
+  return taken;
 }
 
 // "Send to agent" (channel.js): these open notes went to the agent's inbox at `at`
@@ -264,6 +279,11 @@ export function routes(route, readBody) {
   route('GET', '/api/project/:id/notes', (req, url, { id }) => list(need(id)));
   // a note change only moves the project's note counts: no rescan (that walks every file of a big project, once per note)
   route('POST', '/api/project/:id/notes', async (req, url, { id }) => { const p = need(id); const n = await add(p, await readBody(req)); counts(p); return n; });
+  route('POST', '/api/project/:id/notes/take', async (req, url, { id }) => {
+    const ids = (await readBody(req))?.ids;
+    if (!Array.isArray(ids) || !ids.every(Number.isSafeInteger)) throw Object.assign(new Error('Expected note ids'), { code: 400 });
+    return { ids: take(need(id), ids).map(n => n.id) };
+  });
   route('POST', '/api/project/:id/note/:nid', async (req, url, { id, nid }) => {
     const p = need(id); const b = await readBody(req); let n = update(p, nid, b, b.by || 'user');
     if (['t', 't2', 'at'].some(k => b[k] !== undefined)) n = await refreshRange(p, n, b.images);
