@@ -66,7 +66,7 @@ const statusPill = (p, auto = p.statusAuto) => pill(p.status, (PROJECT_STATUS_LA
 
 // ---------- live data (SSE)
 let rendersCache = null; const renderSubs = new Set();
-const es = new EventSource('/api/events');
+const es = new EventSource('/api/events?jobs=changes');
 // VideoHub closes itself when unused; if this window outlived it, say how to bring it back (EventSource keeps retrying)
 let downTimer = null;
 const downBar = h('div', { class: 'downbar', hidden: true }, 'The VideoHub server is off (it shut down because it was idle). Click the VideoHub shortcut on your desktop; this window will reconnect automatically.');
@@ -84,7 +84,14 @@ function reloadWhenIdle() {
 setInterval(() => { if (reloadPending && !busyWriting()) location.reload(); }, 3000);
 es.addEventListener('hello', e => { const v = JSON.parse(e.data).v; if (uiVersion && v && v !== uiVersion) reloadWhenIdle(); uiVersion = v; });
 es.addEventListener('version', e => { const v = JSON.parse(e.data).v; if (v !== uiVersion) reloadWhenIdle(); });
-es.addEventListener('renders', e => { rendersCache = JSON.parse(e.data); updateLive(); for (const f of renderSubs) f(rendersCache); });
+// Keep the last full queue separate from the optimistic updates made by 'job'.
+let snapshotJobs = [];
+es.addEventListener('renders', e => {
+  rendersCache = JSON.parse(e.data);
+  if (rendersCache.jobs) snapshotJobs = rendersCache.jobs;
+  else rendersCache.jobs = snapshotJobs;
+  updateLive(); for (const f of renderSubs) f(rendersCache);
+});
 export const onRenders = fn => { renderSubs.add(fn); return () => renderSubs.delete(fn); };
 // agent activity (Now page, rail count, film cards, the film's agent pill): the hub sends it only when it changed
 let activityCache = null; const activitySubs = new Set();
