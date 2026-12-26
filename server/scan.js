@@ -229,6 +229,18 @@ const hiddenKeys = () => new Set((config().hiddenProjects || []).map(h => h.key)
 // what an empty card says
 const EMPTY = { studio: 'no render yet · live preview available', code: 'no video · has code (not rendered yet, or its video was deleted)', snipp: 'Snipp project · no video yet', started: 'new film · no code or video yet', notes: 'no video yet' };
 
+// A .snipp name can match several groups ("cut" and "cut2"). In sorted order, the
+// first name >= the prefix is the only one we need to check for a match.
+function hasPrefix(sorted, prefix) {
+  let lo = 0, hi = sorted.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (sorted[mid] < prefix) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < sorted.length && sorted[lo].startsWith(prefix);
+}
+
 function projectsIn(root) {
   const out = []; const rp = root.path;
   // helper folders next to films (config.skipFolders): never projects unless they have their own render script
@@ -251,7 +263,8 @@ function projectsIn(root) {
     const loose = ents.filter(e => e.isFile() && VIDEO.test(e.name));
     const groups = new Map();
     for (const e of loose) { const b = baseName(e.name); if (!groups.has(b)) groups.set(b, []); groups.get(b).push(e.name); }
-    for (const [b, names] of groups) out.push(mk(rp, b, { group: b, groupFiles: names, family: ents.some(e => e.name.toLowerCase().startsWith(b) && /\.snipp$/i.test(e.name)) ? 'snipp' : 'media' }));
+    const snipps = ents.filter(e => /\.snipp$/i.test(e.name)).map(e => e.name.toLowerCase()).sort();
+    for (const [b, names] of groups) out.push(mk(rp, b, { group: b, groupFiles: names, family: hasPrefix(snipps, b) ? 'snipp' : 'media' }));
   }
   return out;
 }
